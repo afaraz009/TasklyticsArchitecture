@@ -1,0 +1,10 @@
+{
+  "name": "mermaid-to-webpage",
+  "version": "1.0.0",
+  "description": "Convert Mermaid graph diagrams to interactive Cytoscape.js HTML pages",
+  "type": "module",
+  "main": "convert.mjs",
+  "scripts": {
+    "convert": "node convert.mjs"
+  }
+}
