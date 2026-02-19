@@ -1520,6 +1520,59 @@ function buildStyles() {
         'border-width': 4,
       }
     },
+    {
+      selector: 'edge:selected',
+      style: {
+        'width': 3,
+        'line-color': '#00E5FF',
+        'target-arrow-color': '#00E5FF',
+        'source-arrow-color': '#00E5FF',
+        'color': '#00E5FF',
+        'overlay-color': '#00E5FF',
+        'overlay-opacity': 0.15,
+        'overlay-padding': 6,
+        'z-index': 9999,
+      }
+    },
+    {
+      selector: 'node:selected',
+      style: {
+        'overlay-color': '#00E5FF',
+        'overlay-opacity': 0.15,
+        'overlay-padding': 6,
+        'border-color': '#00E5FF',
+        'border-width': 3,
+      }
+    },
+    {
+      selector: 'node.highlighted',
+      style: {
+        'border-color': '#FFD600',
+        'border-width': 3,
+        'overlay-color': '#FFD600',
+        'overlay-opacity': 0.12,
+        'overlay-padding': 6,
+        'z-index': 9999,
+      }
+    },
+    {
+      selector: 'edge.highlighted',
+      style: {
+        'width': 3,
+        'line-color': '#FFD600',
+        'target-arrow-color': '#FFD600',
+        'source-arrow-color': '#FFD600',
+        'color': '#FFD600',
+        'z-index': 9999,
+        'opacity': 1,
+      }
+    },
+    {
+      selector: '.faded',
+      style: {
+        'opacity': 0.45,
+      }
+    },
   ];
 
   for (const [group, colors] of Object.entries(colorMap)) {
@@ -1608,12 +1661,57 @@ function collapseAll() {
   }).run();
 }
 
+// === EDGE HIGHLIGHT ON NODE CLICK ===
+let highlightedNode = null;
+
+function clearHighlight() {
+  cy.elements().removeClass('highlighted faded');
+  highlightedNode = null;
+}
+
+function getAncestors(node) {
+  const ancestors = cy.collection();
+  let current = node.parent();
+  while (current && current.length > 0) {
+    ancestors.merge(current);
+    current = current.parent();
+  }
+  return ancestors;
+}
+
+function highlightNodeEdges(node) {
+  if (highlightedNode && highlightedNode.id() === node.id()) {
+    clearHighlight();
+    return;
+  }
+  clearHighlight();
+  highlightedNode = node;
+  const connectedEdges = node.connectedEdges();
+  const connectedNodes = connectedEdges.connectedNodes();
+  const ancestors = getAncestors(node);
+  cy.elements().addClass('faded');
+  node.removeClass('faded').addClass('highlighted');
+  connectedEdges.removeClass('faded').addClass('highlighted');
+  connectedNodes.removeClass('faded');
+  ancestors.removeClass('faded');
+}
+
 cy.on('tap', 'node', function(evt) {
   const node = evt.target;
   if (api.isExpandable(node)) {
+    clearHighlight();
     api.expand(node);
   } else if (api.isCollapsible(node)) {
+    clearHighlight();
     api.collapse(node);
+  } else {
+    highlightNodeEdges(node);
+  }
+});
+
+cy.on('tap', function(evt) {
+  if (evt.target === cy) {
+    clearHighlight();
   }
 });
 

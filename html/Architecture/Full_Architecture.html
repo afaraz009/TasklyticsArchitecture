@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Full Plan — Interactive Viewer</title>
+<title>Full Architecture — Interactive Viewer</title>
 <script src="https://unpkg.com/cytoscape@3.30.4/dist/cytoscape.min.js"></script>
 <script src="https://unpkg.com/dagre@0.8.5/dist/dagre.min.js"></script>
 <script src="https://unpkg.com/cytoscape-dagre@2.5.0/cytoscape-dagre.js"></script>
@@ -58,9 +58,11 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; background: #1a1a2e; over
 
 <div id="legend">
   <h3>Subgraphs</h3>
-  <div class="legend-item"><div class="legend-swatch" style="background:#4FC3F7"></div>Application Services</div>
-  <div class="legend-item"><div class="legend-swatch" style="background:#FFB74D"></div>Data Stores</div>
-  <div class="legend-item"><div class="legend-swatch" style="background:#81C784"></div>External Services</div>
+  <div class="legend-item"><div class="legend-swatch" style="background:#4FC3F7"></div>gateway-service :4000</div>
+  <div class="legend-item"><div class="legend-swatch" style="background:#FFB74D"></div>Application Services</div>
+  <div class="legend-item"><div class="legend-swatch" style="background:#81C784"></div>RabbitMQ — Event Mesh</div>
+  <div class="legend-item"><div class="legend-swatch" style="background:#E57373"></div>Data Stores</div>
+  <div class="legend-item"><div class="legend-swatch" style="background:#7E57C2"></div>External Services</div>
   <div class="legend-item"><div class="legend-swatch" style="background:#90A4AE"></div>Standalone</div>
 </div>
 
@@ -79,9 +81,41 @@ const elements = {
     },
     {
       "data": {
-        "id": "GW",
-        "label": "Gateway Service :4000",
-        "colorGroup": "standalone"
+        "id": "gateway-service",
+        "label": "gateway-service :4000",
+        "colorGroup": "gateway-service"
+      }
+    },
+    {
+      "data": {
+        "id": "GW_MW",
+        "label": "Middleware Stack\nhelmet · cors · hpp · compress · rate-limit",
+        "parent": "gateway-service",
+        "colorGroup": "gateway-service"
+      }
+    },
+    {
+      "data": {
+        "id": "GW_AUTH",
+        "label": "JWT Auth Middleware",
+        "parent": "gateway-service",
+        "colorGroup": "gateway-service"
+      }
+    },
+    {
+      "data": {
+        "id": "GW_PROXY",
+        "label": "Proxy Middleware\nretry · timeout · correlation-id",
+        "parent": "gateway-service",
+        "colorGroup": "gateway-service"
+      }
+    },
+    {
+      "data": {
+        "id": "GW_SOCKET",
+        "label": "Socket.IO Server\n(real-time events)",
+        "parent": "gateway-service",
+        "colorGroup": "gateway-service"
       }
     },
     {
@@ -118,33 +152,130 @@ const elements = {
     },
     {
       "data": {
-        "id": "riskagent-service",
-        "label": "riskagent-service :4005\nPython/FastAPI",
+        "id": "timetracking-service",
+        "label": "timetracking-service :4008\nNode/Express/TS",
         "parent": "Services",
         "colorGroup": "Services"
       }
     },
     {
       "data": {
-        "id": "RabbitMQ",
-        "label": "RabbitMQ 3.12\nEvent Mesh",
-        "colorGroup": "standalone"
+        "id": "rmq_user_events",
+        "label": "tasklytics-user-events\n(direct exchange)",
+        "parent": "RabbitMQ",
+        "colorGroup": "RabbitMQ"
       }
     },
     {
       "data": {
-        "id": "MongoDB",
-        "label": "MongoDB",
+        "id": "rmq_project_events",
+        "label": "tasklytics-project-events\n(direct exchange)",
+        "parent": "RabbitMQ",
+        "colorGroup": "RabbitMQ"
+      }
+    },
+    {
+      "data": {
+        "id": "rmq_email",
+        "label": "tasklytics-email-notification\n(direct exchange)",
+        "parent": "RabbitMQ",
+        "colorGroup": "RabbitMQ"
+      }
+    },
+    {
+      "data": {
+        "id": "tasklytics_events",
+        "label": "tasklytics.events\n(topic exchange)",
+        "parent": "RabbitMQ",
+        "colorGroup": "RabbitMQ"
+      }
+    },
+    {
+      "data": {
+        "id": "tasklytics_commands",
+        "label": "tasklytics.commands\n(topic exchange)",
+        "parent": "RabbitMQ",
+        "colorGroup": "RabbitMQ"
+      }
+    },
+    {
+      "data": {
+        "id": "dlx_tasklytics",
+        "label": "dlx.tasklytics\n(dead-letter exchange)",
+        "parent": "RabbitMQ",
+        "colorGroup": "RabbitMQ"
+      }
+    },
+    {
+      "data": {
+        "id": "dlq_main",
+        "label": "dead-letters\n7-day TTL, 50K max",
+        "parent": "RabbitMQ",
+        "colorGroup": "RabbitMQ"
+      }
+    },
+    {
+      "data": {
+        "id": "dlq_retry",
+        "label": "dead-letters.retry\n1-hour TTL",
+        "parent": "RabbitMQ",
+        "colorGroup": "RabbitMQ"
+      }
+    },
+    {
+      "data": {
+        "id": "dlq_review",
+        "label": "dead-letters.review\n30-day TTL",
+        "parent": "RabbitMQ",
+        "colorGroup": "RabbitMQ"
+      }
+    },
+    {
+      "data": {
+        "id": "MongoDB_auth",
+        "label": "MongoDB\ntasklytics_auth",
         "parent": "Persistence",
         "colorGroup": "Persistence"
       }
     },
     {
       "data": {
-        "id": "OpenAI",
-        "label": "OpenAI API",
-        "parent": "External",
-        "colorGroup": "External"
+        "id": "MongoDB_users",
+        "label": "MongoDB\ntasklytics_user",
+        "parent": "Persistence",
+        "colorGroup": "Persistence"
+      }
+    },
+    {
+      "data": {
+        "id": "MongoDB_projects",
+        "label": "MongoDB\ntasklytics_project",
+        "parent": "Persistence",
+        "colorGroup": "Persistence"
+      }
+    },
+    {
+      "data": {
+        "id": "MongoDB_notifs",
+        "label": "MongoDB\ntasklytics_notifications",
+        "parent": "Persistence",
+        "colorGroup": "Persistence"
+      }
+    },
+    {
+      "data": {
+        "id": "MongoDB_timetracking",
+        "label": "MongoDB\ntasklytics-timetracking\n(TimeEntry · Timer · Timesheet · BillingRate)",
+        "parent": "Persistence",
+        "colorGroup": "Persistence"
+      }
+    },
+    {
+      "data": {
+        "id": "Redis",
+        "label": "Redis :6379\ndistributed cache (profiles · projects · templates)\nrate-limiting · circuit-breaker state\nevent deduplication · sessions",
+        "parent": "Persistence",
+        "colorGroup": "Persistence"
       }
     },
     {
@@ -165,17 +296,16 @@ const elements = {
     },
     {
       "data": {
-        "id": "Weaviate",
-        "label": "Weaviate Vector DB",
-        "parent": "External",
-        "colorGroup": "External"
+        "id": "Services",
+        "label": "Application Services",
+        "colorGroup": "Services"
       }
     },
     {
       "data": {
-        "id": "Services",
-        "label": "Application Services",
-        "colorGroup": "Services"
+        "id": "RabbitMQ",
+        "label": "RabbitMQ — Event Mesh",
+        "colorGroup": "RabbitMQ"
       }
     },
     {
@@ -197,120 +327,208 @@ const elements = {
     {
       "data": {
         "source": "Client",
-        "target": "GW",
+        "target": "gateway-service",
         "label": "HTTPS / WebSocket"
       }
     },
     {
       "data": {
-        "source": "GW",
+        "source": "GW_MW",
+        "target": "GW_AUTH"
+      }
+    },
+    {
+      "data": {
+        "source": "GW_AUTH",
+        "target": "GW_PROXY"
+      }
+    },
+    {
+      "data": {
+        "source": "gateway-service",
         "target": "auth-service"
       }
     },
     {
       "data": {
-        "source": "GW",
+        "source": "gateway-service",
         "target": "user-service"
       }
     },
     {
       "data": {
-        "source": "GW",
+        "source": "gateway-service",
         "target": "project-service"
       }
     },
     {
       "data": {
-        "source": "GW",
+        "source": "gateway-service",
         "target": "notification-service"
       }
     },
     {
       "data": {
-        "source": "GW",
-        "target": "riskagent-service"
+        "source": "gateway-service",
+        "target": "timetracking-service"
+      }
+    },
+    {
+      "data": {
+        "source": "dlx_tasklytics",
+        "target": "dlq_main"
+      }
+    },
+    {
+      "data": {
+        "source": "dlq_main",
+        "target": "dlq_retry"
+      }
+    },
+    {
+      "data": {
+        "source": "dlq_main",
+        "target": "dlq_review"
       }
     },
     {
       "data": {
         "source": "auth-service",
-        "target": "RabbitMQ",
-        "label": "publish events"
+        "target": "rmq_user_events",
+        "label": "UserRegistered · UserDeleted<br/>UserEmailVerified"
+      }
+    },
+    {
+      "data": {
+        "source": "auth-service",
+        "target": "rmq_email",
+        "label": "email verification"
       }
     },
     {
       "data": {
         "source": "user-service",
-        "target": "RabbitMQ",
-        "label": "publish events"
+        "target": "rmq_user_events",
+        "label": "permissions · avatar updates"
       }
     },
     {
       "data": {
         "source": "project-service",
-        "target": "RabbitMQ",
-        "label": "publish events"
+        "target": "rmq_project_events",
+        "label": "project · workspace · task<br/>invitation events"
       }
     },
     {
       "data": {
-        "source": "RabbitMQ",
-        "target": "notification-service",
+        "source": "rmq_user_events",
+        "target": "user-service",
         "label": "consume"
       }
     },
     {
       "data": {
-        "source": "auth-service",
-        "target": "MongoDB"
+        "source": "rmq_email",
+        "target": "notification-service",
+        "label": "consume auth emails"
       }
     },
     {
       "data": {
-        "source": "user-service",
-        "target": "MongoDB"
-      }
-    },
-    {
-      "data": {
-        "source": "project-service",
-        "target": "MongoDB"
+        "source": "rmq_project_events",
+        "target": "notification-service",
+        "label": "consume invitation &<br/>task notifications"
       }
     },
     {
       "data": {
         "source": "notification-service",
-        "target": "MongoDB"
+        "target": "gateway-service",
+        "label": "HTTP POST internal<br/>/notifications/internal/emit-notification"
       }
     },
     {
       "data": {
-        "source": "riskagent-service",
-        "target": "OpenAI"
+        "source": "auth-service",
+        "target": "MongoDB_auth"
       }
     },
     {
       "data": {
-        "source": "riskagent-service",
-        "target": "Weaviate"
+        "source": "user-service",
+        "target": "MongoDB_users"
+      }
+    },
+    {
+      "data": {
+        "source": "project-service",
+        "target": "MongoDB_projects"
+      }
+    },
+    {
+      "data": {
+        "source": "notification-service",
+        "target": "MongoDB_notifs"
+      }
+    },
+    {
+      "data": {
+        "source": "timetracking-service",
+        "target": "MongoDB_timetracking"
+      }
+    },
+    {
+      "data": {
+        "source": "gateway-service",
+        "target": "Redis"
+      }
+    },
+    {
+      "data": {
+        "source": "auth-service",
+        "target": "Redis"
+      }
+    },
+    {
+      "data": {
+        "source": "user-service",
+        "target": "Redis"
+      }
+    },
+    {
+      "data": {
+        "source": "project-service",
+        "target": "Redis"
+      }
+    },
+    {
+      "data": {
+        "source": "notification-service",
+        "target": "Redis"
+      }
+    },
+    {
+      "data": {
+        "source": "auth-service",
+        "target": "Cloudinary"
+      }
+    },
+    {
+      "data": {
+        "source": "user-service",
+        "target": "Cloudinary"
+      }
+    },
+    {
+      "data": {
+        "source": "project-service",
+        "target": "Cloudinary"
       }
     },
     {
       "data": {
         "source": "notification-service",
         "target": "Gmail"
-      }
-    },
-    {
-      "data": {
-        "source": "user-service",
-        "target": "Cloudinary"
-      }
-    },
-    {
-      "data": {
-        "source": "project-service",
-        "target": "Cloudinary"
       }
     }
   ]
@@ -323,20 +541,30 @@ const colorMap = {
     "bg": "rgba(144,164,174,0.15)",
     "text": "#B0BEC5"
   },
-  "Services": {
+  "gateway-service": {
     "bg": "rgba(79,195,247,0.10)",
     "border": "#4FC3F7",
     "text": "#4FC3F7"
   },
-  "Persistence": {
+  "Services": {
     "bg": "rgba(255,183,77,0.10)",
     "border": "#FFB74D",
     "text": "#FFB74D"
   },
-  "External": {
+  "RabbitMQ": {
     "bg": "rgba(129,199,132,0.10)",
     "border": "#81C784",
     "text": "#81C784"
+  },
+  "Persistence": {
+    "bg": "rgba(229,115,115,0.10)",
+    "border": "#E57373",
+    "text": "#E57373"
+  },
+  "External": {
+    "bg": "rgba(126,87,194,0.10)",
+    "border": "#7E57C2",
+    "text": "#7E57C2"
   }
 };
 
@@ -410,6 +638,59 @@ function buildStyles() {
       style: {
         'border-style': 'double',
         'border-width': 4,
+      }
+    },
+    {
+      selector: 'edge:selected',
+      style: {
+        'width': 3,
+        'line-color': '#00E5FF',
+        'target-arrow-color': '#00E5FF',
+        'source-arrow-color': '#00E5FF',
+        'color': '#00E5FF',
+        'overlay-color': '#00E5FF',
+        'overlay-opacity': 0.15,
+        'overlay-padding': 6,
+        'z-index': 9999,
+      }
+    },
+    {
+      selector: 'node:selected',
+      style: {
+        'overlay-color': '#00E5FF',
+        'overlay-opacity': 0.15,
+        'overlay-padding': 6,
+        'border-color': '#00E5FF',
+        'border-width': 3,
+      }
+    },
+    {
+      selector: 'node.highlighted',
+      style: {
+        'border-color': '#FFD600',
+        'border-width': 3,
+        'overlay-color': '#FFD600',
+        'overlay-opacity': 0.12,
+        'overlay-padding': 6,
+        'z-index': 9999,
+      }
+    },
+    {
+      selector: 'edge.highlighted',
+      style: {
+        'width': 3,
+        'line-color': '#FFD600',
+        'target-arrow-color': '#FFD600',
+        'source-arrow-color': '#FFD600',
+        'color': '#FFD600',
+        'z-index': 9999,
+        'opacity': 1,
+      }
+    },
+    {
+      selector: '.faded',
+      style: {
+        'opacity': 0.45,
       }
     },
   ];
@@ -500,12 +781,57 @@ function collapseAll() {
   }).run();
 }
 
+// === EDGE HIGHLIGHT ON NODE CLICK ===
+let highlightedNode = null;
+
+function clearHighlight() {
+  cy.elements().removeClass('highlighted faded');
+  highlightedNode = null;
+}
+
+function getAncestors(node) {
+  const ancestors = cy.collection();
+  let current = node.parent();
+  while (current && current.length > 0) {
+    ancestors.merge(current);
+    current = current.parent();
+  }
+  return ancestors;
+}
+
+function highlightNodeEdges(node) {
+  if (highlightedNode && highlightedNode.id() === node.id()) {
+    clearHighlight();
+    return;
+  }
+  clearHighlight();
+  highlightedNode = node;
+  const connectedEdges = node.connectedEdges();
+  const connectedNodes = connectedEdges.connectedNodes();
+  const ancestors = getAncestors(node);
+  cy.elements().addClass('faded');
+  node.removeClass('faded').addClass('highlighted');
+  connectedEdges.removeClass('faded').addClass('highlighted');
+  connectedNodes.removeClass('faded');
+  ancestors.removeClass('faded');
+}
+
 cy.on('tap', 'node', function(evt) {
   const node = evt.target;
   if (api.isExpandable(node)) {
+    clearHighlight();
     api.expand(node);
   } else if (api.isCollapsible(node)) {
+    clearHighlight();
     api.collapse(node);
+  } else {
+    highlightNodeEdges(node);
+  }
+});
+
+cy.on('tap', function(evt) {
+  if (evt.target === cy) {
+    clearHighlight();
   }
 });
 

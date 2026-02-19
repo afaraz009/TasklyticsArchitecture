@@ -1,51 +1,100 @@
-## Full Plan
+## Full Architecture
 ```mermaid
 graph TB
     Client["Client (Next.js)<br/>https://tasklytics.ai"]
-    Client -->|"HTTPS / WebSocket"| GW["Gateway Service :4000"]
+    Client -->|"HTTPS / WebSocket"| gateway-service
+
+    subgraph gateway-service["gateway-service :4000"]
+        GW_MW["Middleware Stack<br/>helmet · cors · hpp · compress · rate-limit"]
+        GW_AUTH["JWT Auth Middleware"]
+        GW_PROXY["Proxy Middleware<br/>retry · timeout · correlation-id"]
+        GW_SOCKET["Socket.IO Server<br/>(real-time events)"]
+        GW_MW --> GW_AUTH --> GW_PROXY
+    end
 
     subgraph Services["Application Services"]
         auth-service["auth-service :4002<br/>Node/Express/TS"]
         user-service["user-service :4003<br/>Node/Express/TS"]
         project-service["project-service :4004<br/>Node/Express/TS"]
         notification-service["notification-service :4001<br/>Node/Express/TS"]
-        riskagent-service["riskagent-service :4005<br/>Python/FastAPI"]
-       
+        timetracking-service["timetracking-service :4008<br/>Node/Express/TS"]
     end
 
-    GW --> auth-service
-    GW --> user-service
-    GW --> project-service
-    GW --> notification-service
-    GW --> riskagent-service
+    gateway-service --> auth-service
+    gateway-service --> user-service
+    gateway-service --> project-service
+    gateway-service --> notification-service
+    gateway-service --> timetracking-service
 
+    subgraph RabbitMQ["RabbitMQ — Event Mesh"]
+        %% Legacy operational exchanges (primary in production)
+        rmq_user_events["tasklytics-user-events<br/>(direct exchange)"]
+        rmq_project_events["tasklytics-project-events<br/>(direct exchange)"]
+        rmq_email["tasklytics-email-notification<br/>(direct exchange)"]
 
-    RabbitMQ["RabbitMQ 3.12<br/>Event Mesh"]
+        %% Shared framework exchanges (dual-publish, migration in progress)
+        tasklytics_events["tasklytics.events<br/>(topic exchange)"]
+        tasklytics_commands["tasklytics.commands<br/>(topic exchange)"]
 
-    auth-service & user-service & project-service -->|"publish events"| RabbitMQ
-    RabbitMQ -->|"consume"| notification-service
+        %% Dead-letter infrastructure
+        dlx_tasklytics["dlx.tasklytics<br/>(dead-letter exchange)"]
+        dlq_main["dead-letters<br/>7-day TTL, 50K max"]
+        dlq_retry["dead-letters.retry<br/>1-hour TTL"]
+        dlq_review["dead-letters.review<br/>30-day TTL"]
+
+        dlx_tasklytics --> dlq_main
+        dlq_main --> dlq_retry
+        dlq_main --> dlq_review
+    end
+
+    %% Auth service publishes
+    auth-service -->|"UserRegistered · UserDeleted<br/>UserEmailVerified"| rmq_user_events
+    auth-service -->|"email verification"| rmq_email
+
+    %% User service publishes
+    user-service -->|"permissions · avatar updates"| rmq_user_events
+
+    %% Project service publishes
+    project-service -->|"project · workspace · task<br/>invitation events"| rmq_project_events
+
+    %% User service consumes
+    rmq_user_events -->|"consume"| user-service
+
+    %% Notification service consumes
+    rmq_email -->|"consume auth emails"| notification-service
+    rmq_project_events -->|"consume invitation &<br/>task notifications"| notification-service
+
+    %% Notification service → Gateway (socket emit)
+    notification-service -->|"HTTP POST internal<br/>/notifications/internal/emit-notification"| gateway-service
 
     subgraph Persistence["Data Stores"]
-        MongoDB["MongoDB"]
+        MongoDB_auth["MongoDB<br/>tasklytics_auth"]
+        MongoDB_users["MongoDB<br/>tasklytics_user"]
+        MongoDB_projects["MongoDB<br/>tasklytics_project"]
+        MongoDB_notifs["MongoDB<br/>tasklytics_notifications"]
+        MongoDB_timetracking["MongoDB<br/>tasklytics-timetracking<br/>(TimeEntry · Timer · Timesheet · BillingRate)"]
+        Redis["Redis :6379<br/>distributed cache (profiles · projects · templates)<br/>rate-limiting · circuit-breaker state<br/>event deduplication · sessions"]
     end
 
-    auth-service --> MongoDB
-    user-service --> MongoDB
-    project-service --> MongoDB
-    notification-service --> MongoDB
+    auth-service --> MongoDB_auth
+    user-service --> MongoDB_users
+    project-service --> MongoDB_projects
+    notification-service --> MongoDB_notifs
+    timetracking-service --> MongoDB_timetracking
+
+    %% All services use Redis
+    gateway-service & auth-service & user-service & project-service & notification-service --> Redis
 
     subgraph External["External Services"]
-        OpenAI["OpenAI API"]
         Cloudinary["Cloudinary CDN"]
         Gmail["Gmail SMTP"]
-        Weaviate["Weaviate Vector DB"]
     end
 
-    riskagent-service --> OpenAI & Weaviate
+    auth-service & user-service & project-service --> Cloudinary
     notification-service --> Gmail
-    user-service & project-service --> Cloudinary
 ```
 
+---
 ## Project Service Full
 ```mermaid
 graph TB
@@ -223,7 +272,7 @@ graph TB
     RABBIT -->|RPC| US
 ```
 
-## 2. Sequence Diagram: User Creates a Project
+## User Creates a Project
 
 ```mermaid
 sequenceDiagram
@@ -303,3 +352,95 @@ sequenceDiagram
 ```
 
 
+
+## RabbitMQ
+```mermaid
+graph TB
+    subgraph Publishers
+        AUTH[3-auth-service]
+        USER[4-user-service]
+        PROJ[5-project-service]
+        FLOW[7-flow-service]
+        GW[1-gateway-service]
+    end
+
+    subgraph RabbitMQ["RabbitMQ Broker"]
+        subgraph Exchanges
+            UE[tasklytics-user-events<br/>direct]
+            PE[tasklytics-project-events<br/>direct]
+            EE[tasklytics-email-notification<br/>direct]
+            EVE[tasklytics.events<br/>topic]
+            CMD[tasklytics.commands<br/>topic]
+            DLX[dlx.tasklytics<br/>Dead Letter Exchange]
+        end
+
+        subgraph Queues
+            AEQ[auth-email-queue]
+            USQ[user-service queue]
+            WIQ[workspace_invitation_sent_queue]
+            PIQ[project_invitation_sent_queue]
+            TIQ[task_invitation_sent_queue]
+            TAQ[task.assigned.notification.queue]
+            TSQ[task.stage.changed.notification.queue]
+            NIPQ[notification.project.invitations.queue]
+            IAQ[invitation-accepted-notifications]
+            GSQ[gateway-socket-events]
+            FUQ[flow.user.lookup.responses]
+            IPIQ[invitation.process.queue]
+            FCRQ[flow.commands.queue]
+            DLQ[dlq.tasklytics]
+        end
+    end
+
+    subgraph Consumers
+        NOTIF[2-notification-service]
+        USERCS[4-user-service]
+        PROJCS[5-project-service]
+        FLOWCS[7-flow-service]
+        GWCS[1-gateway-service]
+    end
+
+    AUTH -->|auth-email| EE
+    AUTH -->|user-service| UE
+
+    USER -->|user.registered| UE
+    USER -->|user_profile_update| PE
+    USER -->|user_permissions_update| PE
+
+    PROJ -->|workspace.invitation.sent_routingKey| PE
+    PROJ -->|project.invitation.sent_routingKey| PE
+    PROJ -->|task events| PE
+    PROJ -->|project.invitation.*| EVE
+
+    FLOW -->|user.lookup.request| UE
+    GW -->|invitation.response| EVE
+
+    UE --> USQ
+    UE --> FUQ
+    EE --> AEQ
+    PE --> WIQ
+    PE --> PIQ
+    PE --> TIQ
+    PE --> TAQ
+    PE --> TSQ
+    PE --> IPIQ
+    EVE --> NIPQ
+    EVE --> IAQ
+    EVE --> GSQ
+    CMD --> FCRQ
+    DLX --> DLQ
+
+    AEQ --> NOTIF
+    WIQ --> NOTIF
+    PIQ --> NOTIF
+    TIQ --> NOTIF
+    TAQ --> NOTIF
+    TSQ --> NOTIF
+    NIPQ --> NOTIF
+    IAQ --> NOTIF
+    USQ --> USERCS
+    IPIQ --> PROJCS
+    FCRQ --> PROJCS
+    FUQ --> FLOWCS
+    GSQ --> GWCS
+```
