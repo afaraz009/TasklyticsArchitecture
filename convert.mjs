@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync, writeFileSync } from 'fs';
+import { readFileSync, writeFileSync, readdirSync, mkdirSync, existsSync } from 'fs';
 import { basename, dirname, join, resolve } from 'path';
 
 // ============================================================
@@ -14,8 +14,8 @@ const PALETTE = [
   { border: '#4DB6AC', bg: 'rgba(77,182,172,0.10)',   text: '#4DB6AC',  inner: { border: '#80CBC4', bg: 'rgba(77,182,172,0.06)',   text: '#B2DFDB' } },
   { border: '#FF8A65', bg: 'rgba(255,138,101,0.10)',  text: '#FF8A65',  inner: { border: '#FFAB91', bg: 'rgba(255,138,101,0.06)',  text: '#FFCCBC' } },
   { border: '#F06292', bg: 'rgba(240,98,146,0.10)',   text: '#F06292',  inner: { border: '#F48FB1', bg: 'rgba(240,98,146,0.06)',   text: '#F8BBD0' } },
-  { border: '#FFD54F', bg: 'rgba(255,213,79,0.10)',   text: '#FFD54F',  inner: { border: '#FFE082', bg: 'rgba(255,213,79,0.06)',   text: '#FFF8E1' } },
-  { border: '#4DD0E1', bg: 'rgba(77,208,225,0.10)',   text: '#4DD0E1',  inner: { border: '#80DEEA', bg: 'rgba(77,208,225,0.06)',   text: '#B2EBF2' } },
+  { border: '#292d5f', bg: 'rgba(255,213,79,0.10)',   text: '#292d5f',  inner: { border: '#383b61', bg: 'rgba(255,213,79,0.06)',   text: '#FFF8E1' } },
+  { border: '#151819', bg: 'rgba(77,208,225,0.10)',   text: '#4DD0E1',  inner: { border: '#80DEEA', bg: 'rgba(77,208,225,0.06)',   text: '#B2EBF2' } },
   { border: '#AED581', bg: 'rgba(174,213,129,0.10)',  text: '#AED581',  inner: { border: '#C5E1A5', bg: 'rgba(174,213,129,0.06)',  text: '#DCEDC8' } },
   { border: '#CE93D8', bg: 'rgba(206,147,216,0.10)',  text: '#CE93D8',  inner: { border: '#E1BEE7', bg: 'rgba(206,147,216,0.06)',  text: '#F3E5F5' } },
 ];
@@ -98,12 +98,22 @@ function parseMermaid(source) {
     }
 
     // Subgraph start
-    const sgMatch = line.match(/^subgraph\s+([A-Za-z0-9_-]+)\s*(?:\["(.+?)"\])?\s*$/);
+    // Supports: subgraph ID["Label"], subgraph ID[Label], subgraph ID, subgraph "Label"
+    const sgMatch = line.match(/^subgraph\s+([A-Za-z0-9_-]+)\s*(?:\["(.+?)"\]|\[(.+?)\])?\s*$/)
+      || line.match(/^subgraph\s+"(.+?)"\s*$/);
     if (sgMatch) {
-      const sgId = sgMatch[1];
-      const sgLabel = sgMatch[2]
-        ? sgMatch[2].replace(/<br\s*\/?>/gi, '\n')
-        : sgId;
+      let sgId, sgLabel;
+      if (sgMatch[2] || sgMatch[3]) {
+        // subgraph ID["Label"] or subgraph ID[Label]
+        sgId = sgMatch[1];
+        sgLabel = (sgMatch[2] || sgMatch[3]).replace(/<br\s*\/?>/gi, '\n');
+      } else {
+        // subgraph ID  or  subgraph "Label"
+        const raw = sgMatch[1];
+        // If the match came from the quoted form, generate an ID from the label
+        sgLabel = raw;
+        sgId = raw.replace(/[^A-Za-z0-9_-]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '') || `sg_${subgraphs.length}`;
+      }
       const parentId = subgraphStack.length > 0 ? subgraphStack[subgraphStack.length - 1] : null;
       subgraphs.push({ id: sgId, label: sgLabel, parentId });
       subgraphIds.add(sgId);
@@ -599,44 +609,103 @@ function escapeHTML(str) {
 }
 
 // ============================================================
+// Extract mermaid blocks with their preceding headings
+// ============================================================
+function extractMermaidBlocks(content) {
+  const blocks = [];
+  const lines = content.split('\n');
+  let lastHeading = null;
+
+  for (let i = 0; i < lines.length; i++) {
+    // Track headings
+    const headingMatch = lines[i].match(/^#{1,6}\s+(.+)/);
+    if (headingMatch) {
+      lastHeading = headingMatch[1].trim();
+    }
+
+    // Detect mermaid block start
+    if (lines[i].trim() === '```mermaid') {
+      const startLine = i + 1;
+      let endLine = startLine;
+      while (endLine < lines.length && lines[endLine].trim() !== '```') {
+        endLine++;
+      }
+      const source = lines.slice(startLine, endLine).join('\n');
+      blocks.push({ source, heading: lastHeading });
+      i = endLine; // skip past closing ```
+    }
+  }
+
+  return blocks;
+}
+
+// ============================================================
+// Sanitize a string for use as a filename
+// ============================================================
+function toFilename(str) {
+  return str.replace(/[<>:"/\\|?*]+/g, '').replace(/\s+/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '');
+}
+
+// ============================================================
 // CLI Entry Point
 // ============================================================
 function main() {
-  const args = process.argv.slice(2);
-  if (args.length === 0) {
-    console.error('Usage: node convert.mjs <input.md> [output.html]');
+  const scriptDir = dirname(resolve(process.argv[1]));
+  const mdDir = join(scriptDir, 'MdFiles');
+  const htmlDir = join(scriptDir, 'html');
+
+  if (!existsSync(mdDir)) {
+    console.error(`Error: MdFiles directory not found at ${mdDir}`);
     process.exit(1);
   }
 
-  const inputPath = resolve(args[0]);
-  const inputContent = readFileSync(inputPath, 'utf-8');
+  if (!existsSync(htmlDir)) {
+    mkdirSync(htmlDir, { recursive: true });
+  }
 
-  // Extract mermaid code block
-  const mermaidMatch = inputContent.match(/```mermaid\s*\n([\s\S]*?)```/);
-  if (!mermaidMatch) {
-    console.error('Error: No ```mermaid code block found in', inputPath);
+  const mdFiles = readdirSync(mdDir).filter(f => f.endsWith('.md'));
+  if (mdFiles.length === 0) {
+    console.error('No .md files found in', mdDir);
     process.exit(1);
   }
 
-  const mermaidSource = mermaidMatch[1];
+  let totalGenerated = 0;
 
-  // Parse
-  const parsed = parseMermaid(mermaidSource);
-  console.log(`Parsed: ${parsed.nodes.length} nodes, ${parsed.edges.length} edges`);
+  for (const mdFile of mdFiles) {
+    const inputPath = join(mdDir, mdFile);
+    const inputContent = readFileSync(inputPath, 'utf-8');
+    const fileBasename = basename(mdFile, '.md');
+    const blocks = extractMermaidBlocks(inputContent);
 
-  // Derive title from filename
-  const inputBasename = basename(inputPath, '.md');
-  const title = inputBasename.replace(/[_-]/g, ' ').replace(/^\d+[a-z]?\s*/, '');
+    if (blocks.length === 0) {
+      console.log(`Skipping ${mdFile}: no mermaid blocks found`);
+      continue;
+    }
 
-  // Output path
-  const outputPath = args[1]
-    ? resolve(args[1])
-    : join(dirname(inputPath), inputBasename + '.html');
+    for (let i = 0; i < blocks.length; i++) {
+      const { source, heading } = blocks[i];
 
-  // Generate and write
-  const html = generateHTML(parsed, title);
-  writeFileSync(outputPath, html, 'utf-8');
-  console.log(`Written: ${outputPath}`);
+      // Determine output filename
+      let outputName;
+      if (blocks.length === 1) {
+        // Single mermaid block: use the heading if available, otherwise the file basename
+        outputName = heading ? toFilename(heading) : fileBasename;
+      } else {
+        // Multiple mermaid blocks: use heading if available, otherwise basename + index
+        outputName = heading ? toFilename(heading) : `${fileBasename}_${i + 1}`;
+      }
+
+      const title = heading || fileBasename.replace(/[_-]/g, ' ');
+      const parsed = parseMermaid(source);
+      console.log(`${mdFile} → ${outputName}.html (${parsed.nodes.length} nodes, ${parsed.edges.length} edges)`);
+
+      const html = generateHTML(parsed, title);
+      writeFileSync(join(htmlDir, outputName + '.html'), html, 'utf-8');
+      totalGenerated++;
+    }
+  }
+
+  console.log(`\nDone: ${totalGenerated} HTML file(s) generated in ${htmlDir}`);
 }
 
 main();
